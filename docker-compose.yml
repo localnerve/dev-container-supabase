@@ -31,18 +31,18 @@ x-dev-build: &dev-build
     # Version pins live in the Dockerfile as ARGs; pass through from .env so a
     # single file is the source of truth (see .env.example).
     NODE_MAJOR: ${NODE_MAJOR:-24}
-    BUN_VERSION: ${BUN_VERSION:-1.4.4}
-    # Pinned to 3.2.0 by default (docs/port roles verified against this); set
+    BUN_VERSION: ${BUN_VERSION:-1.4.5}
+    # Pinned to 3.4.0 by default (docs/port roles verified against this); set
     # empty in .env for "latest" at build time, or any release to match CI.
-    SUPABASE_VERSION: ${SUPABASE_VERSION:-3.2.0}
+    SUPABASE_VERSION: ${SUPABASE_VERSION:-3.4.0}
 
 services:
   dind:
     # The DinD image lives on the official `docker` repo as a tag suffixed with
     # `-dind` (so the valid ref is `docker:<ver>-dind`; bare `docker:dind` also
-    # works and tracks the moby "dind" tag). We pin 29.9.2 to match the host
+    # works and tracks the moby "dind" tag). We pin 29.10.1 to match the host
     # Docker client — override DIND_VERSION in .env for a different version.
-    image: docker:${DIND_VERSION:-29.9.2}-dind
+    image: docker:${DIND_VERSION:-29.10.1}-dind
     container_name: supabase-dev-dind
     privileged: true              # required: dockerd needs iptables + mounts
     environment:
@@ -77,7 +77,7 @@ services:
       # Local Supabase stack, forwarded from the shared netns onto the Mac so
       # VS Code / psql / your app can reach them. These only become live once
       # `supabase start` runs inside; harmless when it isn't. Exact roles are
-      # Supabase-CLI-version-dependent — for 3.2.x (verified): 54321 Kong API,
+      # Supabase-CLI-version-dependent — for 3.4.x (verified): 54321 Kong API,
       # 54322 Postgres (binary protocol), 54323 Studio, 54324 MailPit.
       - "54321:54321"   # Kong API gateway (API_URL; /rest/v1, /functions/v1)
       - "54322:54322"   # Postgres direct (TCP; binary protocol, not HTTP)

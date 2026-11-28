@@ -10,23 +10,24 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 
 ## Release Notes
 
-### v1.1.0
+### v1.2.0
 
 Added new project docs and working example starter project scaffold.
 
 * Service Bumps
-  - Supabase-cli   2.x      -> 3.2.0 (new default)
-  - DinD           29.9.2   -> 29.10.0
+  - bun             1.4.4     -> 1.4.5
+  - Supabase-cli    3.2.0     -> 3.4.0
+  - DinD            29.10.0   -> 29.10.1
 
 ### Versions
 
 | Package | Version(s) |
 | --- | --- |
 | Node | 24 (via the Dev Containers base image) |
-| Bun | 1.4.4 |
-| Supabase CLI | 3.2.0 (default; pin or set empty for "latest" via `SUPABASE_VERSION`) |
+| Bun | 1.4.5 |
+| Supabase CLI | 3.4.0 (default; pin or set empty for "latest" via `SUPABASE_VERSION`) |
 | Docker CLI | bookworm stable (client only; daemon is the `dind` sidecar) |
-| DinD daemon | 29.10.0 (pin via `DIND_VERSION`; matches a typical host Docker client) |
+| DinD daemon | 29.10.1 (pin via `DIND_VERSION`; matches a typical host Docker client) |
 
 > Update Node/Bun/Supabase/DinD pins in [docker-compose.yml](docker-compose.yml) (build args / image tag), or override per-machine from `.env`.
 
@@ -72,7 +73,7 @@ supabase status --output env   # prints API URL, publishable key, service-role k
 
 `supabase start` publishes its local-stack ports into the shared netns, and the `dind` service forwards them out onto your Mac. From a terminal on the host they are reachable at:
 
-| Port | Service (verified for Supabase CLI 3.2.x) |
+| Port | Service (verified for Supabase CLI 3.4.x) |
 | --- | --- |
 | 54321 | Kong API gateway (`API_URL`; also `/rest/v1`, `/functions/v1`, `/graphql/v1`) |
 | 54322 | Postgres direct (TCP; binary protocol, not HTTP) |
