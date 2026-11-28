@@ -20,7 +20,7 @@ docker compose exec supabase-dev bash
 cd /workspace/<your-project>
 ```
 
-Inside the container you have Node 24, Bun, the Supabase CLI (3.2.x), Playwright system deps, Xvfb/x11vnc (`xvfb-start`/`xvfb-stop`), and a Docker client pointed at the `dind` sidecar's daemon — so `supabase start` can launch its service containers *and* reach them at `127.0.0.1:5432x`.
+Inside the container you have Node 24, Bun, the Supabase CLI (3.4.x), Playwright system deps, Xvfb/x11vnc (`xvfb-start`/`xvfb-stop`), and a Docker client pointed at the `dind` sidecar's daemon — so `supabase start` can launch its service containers *and* reach them at `127.0.0.1:5432x`.
 
 ## 2. Scaffold the project
 
