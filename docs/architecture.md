@@ -11,7 +11,7 @@ flowchart TB
 
   subgraph NETNS["shared network namespace — supabase-dev joins via network_mode: service:dind"]
     direction TB
-    DEV["supabase-dev (workstation)<br/>Node 24 + Bun, Supabase CLI,<br/>Xvfb/x11vnc, Playwright deps"]
+    DEV["supabase-dev (workstation)<br/>Node 24 + Bun, Supabase CLI,<br/>Xvfb/x11vnc, Playwright deps<br/>Git Credential Manager: HTTPS auth,<br/>in-memory credential cache"]
     DIND["dind sidecar<br/>docker:dind -> dockerd<br/>DOCKER_HOST=tcp://127.0.0.1:2375"]
 
     subgraph SB[Supabase local stack — containers launched by the dind daemon]

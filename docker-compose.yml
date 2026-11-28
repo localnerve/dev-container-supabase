@@ -32,6 +32,8 @@ x-dev-build: &dev-build
     # single file is the source of truth (see .env.example).
     NODE_MAJOR: ${NODE_MAJOR:-24}
     BUN_VERSION: ${BUN_VERSION:-1.4.5}
+    GCM_VERSION: ${GCM_VERSION:-3.1.0}
+    GCM_CACHE_TIMEOUT: ${GCM_CACHE_TIMEOUT:-2592000}
     # Pinned to 3.4.0 by default (docs/port roles verified against this); set
     # empty in .env for "latest" at build time, or any release to match CI.
     SUPABASE_VERSION: ${SUPABASE_VERSION:-3.4.0}
@@ -119,7 +121,8 @@ services:
       # Client -> sidecar daemon over the shared netns (also baked into the
       # image; set here too so `docker compose config` documents it).
       DOCKER_HOST: tcp://127.0.0.1:2375
-      GIT_CONFIG_PARAMETERS: "'safe.directory=*'"
+      # Reset host credential helpers so macOS-only helpers do not run here.
+      GIT_CONFIG_PARAMETERS: "'safe.directory=*' 'credential.helper=' 'credential.helper=manager' 'credential.gitHubAuthModes=devicecode' 'credential.credentialStore=cache' 'credential.cacheOptions=--timeout ${GCM_CACHE_TIMEOUT:-2592000}'"
       DEVCONTAINER: "true"
 
     # Required for Chromium's zygote sandbox to spawn under Docker's default

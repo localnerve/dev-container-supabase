@@ -10,14 +10,9 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 
 ## Release Notes
 
-### v1.2.0
+### v1.3.0
 
-Added new project docs and working example starter project scaffold.
-
-* Service Bumps
-  - bun             1.4.4     -> 1.4.5
-  - Supabase-cli    3.2.0     -> 3.4.0
-  - DinD            29.10.0   -> 29.10.1
+* Added GCM@3.1.0 with 30 day inmem cache.
 
 ### Versions
 
@@ -25,11 +20,12 @@ Added new project docs and working example starter project scaffold.
 | --- | --- |
 | Node | 24 (via the Dev Containers base image) |
 | Bun | 1.4.5 |
+| Git Credential Manager | 3.1.0 |
 | Supabase CLI | 3.4.0 (default; pin or set empty for "latest" via `SUPABASE_VERSION`) |
 | Docker CLI | bookworm stable (client only; daemon is the `dind` sidecar) |
 | DinD daemon | 29.10.1 (pin via `DIND_VERSION`; matches a typical host Docker client) |
 
-> Update Node/Bun/Supabase/DinD pins in [docker-compose.yml](docker-compose.yml) (build args / image tag), or override per-machine from `.env`.
+> Update Node/Bun/GCM/Supabase/DinD pins in [docker-compose.yml](docker-compose.yml) (build args / image tag), or override per-machine from `.env`.
 
 ### Features
 
@@ -41,6 +37,7 @@ Added new project docs and working example starter project scaffold.
     * `xvfb-start` — start Xvfb and a localhost-only VNC server (attach via the forwarded port 5900)
     * `xvfb-stop` — stop both
 * Named volume for a shared Playwright browser-binary cache across rebuilds
+* Git Credential Manager for HTTPS Git authentication, with a 30-day in-memory cache
 * Portable shell helpers: `git-check`, `git-check-remote`
 * Custom seccomp profile so Chromium's zygote sandbox runs under Docker's default profile
 
@@ -58,6 +55,28 @@ Attach to the running `supabase-dev` container from a terminal on the host:
 ```bash
 docker compose exec supabase-dev bash
 ```
+
+For HTTPS Git remotes, Git Credential Manager uses GitHub device-code sign-in
+and an in-memory cache, like the sibling workstation. Credentials expire after
+`GCM_CACHE_TIMEOUT` seconds (default: 30 days) and are lost when the container
+stops. The read-only host Git identity is retained, but Compose selects GCM
+instead of host credential helpers. SSH remotes continue to use the forwarded
+SSH agent. Rebuild after changing the GCM version or cache timeout:
+
+```bash
+docker compose up -d --build
+```
+
+If GitHub credentials become stale, clear them inside the container and retry:
+
+```bash
+printf 'protocol=https\nhost=github.com\n' | git credential-manager erase
+```
+
+`git-check` checks access to `origin`, and `git-check-remote` fetches and
+compares the current branch with its upstream. Either may prompt for GCM
+authentication on HTTPS remotes. A successful check does not necessarily mean
+credentials were cached (for example, a public or SSH remote may not use GCM).
 
 Inside the container, open one of your projects (mounted at `/workspace`) and start the local Supabase stack:
 
@@ -97,6 +116,8 @@ curl -fsSL https://raw.githubusercontent.com/moby/profiles/refs/heads/main/secco
 
 * [New Project Guide](docs/new-project-guide.md) — take a new external Supabase project from scaffold to running local stack in this workstation, with a minimal Bun/TypeScript starter in [examples/basic-app](examples/basic-app).
 * [Architecture](docs/architecture.md) — the compose stack and shared-netns topology.
+
+Edit [architecture.mmd](docs/architecture.mmd) and run `./scripts/generate-docs.sh` to regenerate the architecture Markdown and SVG.
 
 ## Security
 
