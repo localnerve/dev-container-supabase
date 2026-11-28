@@ -153,7 +153,7 @@ xvfb-stop() {
 }
 
 git-check() {
-  if git ls-remote --exit-code origin HEAD >/dev/null 2>&1; then
+  if git ls-remote --exit-code origin HEAD >/dev/null; then
     echo "Git can access the origin remote."
   else
     echo "Git could not access the origin remote. Check the remote URL and credentials." >&2

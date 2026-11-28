@@ -8,6 +8,7 @@
 #   - The Supabase CLI (for `supabase start` / local stack orchestration)
 #   - Chromium + Playwright system dependencies (all three engines)
 #   - Xvfb + x11vnc for headful browser debugging via VNC
+#   - Git Credential Manager with an in-memory credential cache
 #   - Docker CLI, paired with a `docker:dind` sidecar (see docker-compose.yml) so
 #     the Supabase CLI can launch its local-stack service containers. DinD is
 #     used — not DooD — because `supabase start` reaches its services at
@@ -24,6 +25,8 @@
 ARG NODE_MAJOR=24
 ARG BUN_VERSION=1.4.5
 ARG SUPABASE_VERSION=3.4.0
+ARG GCM_VERSION=3.1.0
+ARG GCM_CACHE_TIMEOUT=2592000
 ARG CURL_OPTS="-fsSL --retry 5 --retry-delay 2 --retry-all-errors"
 
 # =============================================================================
@@ -35,6 +38,8 @@ FROM mcr.microsoft.com/devcontainers/typescript-node:5-${NODE_MAJOR}-bookworm
 
 ARG BUN_VERSION
 ARG SUPABASE_VERSION
+ARG GCM_VERSION
+ARG GCM_CACHE_TIMEOUT
 ARG CURL_OPTS
 ARG USERNAME=node
 ARG USER_HOME=/home/${USERNAME}
@@ -89,8 +94,25 @@ RUN apt-get update \
        docker-ce-cli \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
+    \
+    # --- Git Credential Manager ---
+    && ARCH=$(dpkg --print-architecture) \
+    && curl ${CURL_OPTS} \
+       "https://github.com/git-ecosystem/git-credential-manager/releases/download/v${GCM_VERSION}/gcm-linux-${ARCH}-${GCM_VERSION}.deb" \
+       -o /tmp/gcm.deb \
+    && apt-get install -y /tmp/gcm.deb \
+    && rm /tmp/gcm.deb \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
     # Strip accumulated doc/man/info pages from all packages installed so far
     && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/*
+
+# Configure GCM system-wide; Compose also overrides host credential settings.
+RUN git-credential-manager configure --system \
+    && git config --system credential.gitHubAuthModes devicecode \
+    && git config --system credential.credentialStore cache \
+    && git config --system credential.cacheOptions "--timeout ${GCM_CACHE_TIMEOUT}" \
+    && chmod 644 /etc/gitconfig
 
 # =============================================================================
 # Playwright system dependencies (all three engines).
