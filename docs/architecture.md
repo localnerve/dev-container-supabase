@@ -11,7 +11,7 @@ flowchart TB
 
   subgraph NETNS["shared network namespace — supabase-dev joins via network_mode: service:dind"]
     direction TB
-    DEV["supabase-dev (workstation)<br/>Node 24 + Bun, Supabase CLI,<br/>Xvfb/x11vnc, Playwright deps<br/>Git Credential Manager: HTTPS auth,<br/>in-memory credential cache"]
+    DEV["supabase-dev (workstation)<br/>Node 24 + Bun, Supabase CLI,<br/>Xvfb/x11vnc, Playwright deps<br/>Git Credential Manager: HTTPS auth,<br/>in-memory credential cache<br/>GitHub Copilot CLI"]
     DIND["dind sidecar<br/>docker:dind -> dockerd<br/>DOCKER_HOST=tcp://127.0.0.1:2375"]
 
     subgraph SB[Supabase local stack — containers launched by the dind daemon]
@@ -34,6 +34,9 @@ flowchart TB
   VSSH{{"${SSH_AUTH_SOCK}"}} -. "/run/host-services/ssh-auth.sock" .-> DEV
   VPW([playwright-cache]) -. "/home/node/.cache/ms-playwright" .-> DEV
 
+  VCP([copilot-state]) -. "/home/node/.copilot" .-> DEV
+  VDIND([dind-data]) -. "/var/lib/docker (images + local databases)" .-> DIND
+
   classDef volumes fill:#fdfae4,stroke:#867a22
-  class VPROJECTS,VGIT,VSSH,VPW volumes
+  class VPROJECTS,VGIT,VSSH,VPW,VCP,VDIND volumes
 ```

@@ -1,0 +1,39 @@
+// Per-project Supabase devcontainer, tested in dev-container-supabase.
+{
+  "name": "${localWorkspaceFolderBasename}",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": {
+      "BUN_VERSION": "1.4.5",
+      "SUPABASE_VERSION": "3.4.0",
+      "GCP_VERSION": "1.0.129"
+    }
+  },
+
+  // Gives this project its own Docker daemon. Its images and local databases
+  // live in volumes that belong to this devcontainer and survive rebuilds.
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {}
+  },
+
+  "mounts": [
+    // Shared by every project using this setup, so you log in to Copilot once.
+    "source=supabase-devcontainer-copilot,target=/home/node/.copilot,type=volume"
+  ],
+
+  // Runs on the host: copies your Git name and email, which may come from files
+  // your ~/.gitconfig includes that do not exist in the container.
+  "initializeCommand": "printf '[user]\\n\\tname = %s\\n\\temail = %s\\n' \"$(git config user.name)\" \"$(git config user.email)\" > .devcontainer/.gitidentity",
+
+  // Using Playwright? Append: && bunx playwright install --with-deps chromium
+  "postCreateCommand": "git config --global include.path ${containerWorkspaceFolder}/.devcontainer/.gitidentity && bun install",
+
+  "forwardPorts": [54321, 54322, 54323, 54324, 5900],
+  "portsAttributes": {
+    "54321": { "label": "API" },
+    "54322": { "label": "Postgres" },
+    "54323": { "label": "Studio" },
+    "54324": { "label": "Mail" },
+    "5900": { "label": "Headed browser (VNC)" }
+  }
+}

@@ -33,6 +33,7 @@ x-dev-build: &dev-build
     NODE_MAJOR: ${NODE_MAJOR:-24}
     BUN_VERSION: ${BUN_VERSION:-1.4.5}
     GCM_VERSION: ${GCM_VERSION:-3.1.0}
+    GCP_VERSION: ${GCP_VERSION:-1.0.129}
     GCM_CACHE_TIMEOUT: ${GCM_CACHE_TIMEOUT:-2592000}
     # Pinned to 3.4.0 by default (docs/port roles verified against this); set
     # empty in .env for "latest" at build time, or any release to match CI.
@@ -63,6 +64,17 @@ services:
       - /bin/sh
       - -c
       - 'echo "{}" > /root/.docker/config.json; exec dockerd-entrypoint.sh "$@"'
+    # Give dockerd time to stop the Supabase containers (Postgres included)
+    # cleanly; compose's default is 10s before SIGKILL.
+    stop_grace_period: 60s
+
+    volumes:
+      # The inner daemon's whole store: Supabase images AND local databases.
+      # Named so it survives `docker compose down`. The dind image declares an
+      # anonymous volume here, which a down/up silently replaces with an empty
+      # one. `docker compose down -v` still deletes it.
+      - dind-data:/var/lib/docker
+
     healthcheck:
       # The dind image bundles a docker client; ping the local daemon.
       test: ["CMD", "sh", "-c", "DOCKER_HOST=tcp://127.0.0.1:2375 docker version --format '{{.Server.Version}}' >/dev/null 2>&1"]
@@ -74,8 +86,9 @@ services:
     ports:
       # x11vnc runs in supabase-dev but shares this netns — connect via
       # `vnc://localhost:5900` for live headful browser debugging (see the
-      # xvfb-start / xvfb-stop shell helpers).
-      - "5900:5900"
+      # xvfb-start / xvfb-stop shell helpers). Bound to the Mac's loopback
+      # because x11vnc runs without a password: keep the 127.0.0.1 prefix.
+      - "127.0.0.1:5900:5900"
       # Local Supabase stack, forwarded from the shared netns onto the Mac so
       # VS Code / psql / your app can reach them. These only become live once
       # `supabase start` runs inside; harmless when it isn't. Exact roles are
@@ -115,6 +128,8 @@ services:
       # `npx playwright install`). Linux-only, so this is NOT shared with the
       # macOS host cache; it persists across container rebuilds.
       - playwright-cache:/home/node/.cache/ms-playwright
+      # Copilot CLI state (login, sessions), survives rebuilds.
+      - copilot-state:/home/node/.copilot
 
     environment:
       SSH_AUTH_SOCK: ${SSH_AUTH_SOCK}
@@ -124,6 +139,8 @@ services:
       # Reset host credential helpers so macOS-only helpers do not run here.
       GIT_CONFIG_PARAMETERS: "'safe.directory=*' 'credential.helper=' 'credential.helper=manager' 'credential.gitHubAuthModes=devicecode' 'credential.credentialStore=cache' 'credential.cacheOptions=--timeout ${GCM_CACHE_TIMEOUT:-2592000}'"
       DEVCONTAINER: "true"
+      # Lets xvfb-start's VNC server accept the port published on dind above.
+      SUPABASE_DEV_VNC_ALL_INTERFACES: "true"
 
     # Required for Chromium's zygote sandbox to spawn under Docker's default
     # seccomp profile. ./scripts/update-chrome-seccomp.sh regenerates chrome.json
@@ -136,4 +153,6 @@ services:
         condition: service_healthy
 
 volumes:
+  dind-data:
+  copilot-state:
   playwright-cache:

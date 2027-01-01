@@ -11,6 +11,9 @@ dist
 # Supabase CLI scratch state
 supabase/.temp/
 
+# Git identity copied from the host by .devcontainer
+.devcontainer/.gitidentity
+
 # Test tooling
 playwright-report/
 test-results/
