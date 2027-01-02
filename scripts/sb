@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+# =============================================================================
+# sb — a small menu over the Supabase CLI (v3) for local development.
+#
+#   sb            interactive menu
+#   sb help       all commands, with the real CLI command each one runs
+#   sb v3         what changed from CLI v2
+#
+# Every command prints the real `supabase` command before running it.
+# sb only ever touches the LOCAL stack: it never passes --remote.
+#
+# Standalone: needs only bash, the Supabase CLI and a Docker client, so the
+# same file works in this workstation and in any project's devcontainer.
+# =============================================================================
+set -uo pipefail
+
+# Used to read and write Docker volumes. GNU tar is required: Supabase Storage
+# keeps file metadata in extended attributes, which busybox tar drops.
+SB_HELPER_IMAGE="${SB_HELPER_IMAGE:-debian:bookworm-slim}"
+PROJECT_LABEL="com.supabase.cli.project"
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf '%s\n' "$*" >&2; }
+die()  { warn "sb: $*"; exit 1; }
+
+# Show the real command, then run it.
+run() {
+  printf '\033[2m$ %s\033[0m\n' "$*" >&2
+  "$@"
+}
+
+# Answers no when there is nobody to ask.
+confirm() {
+  local answer
+  [[ -t 0 ]] || { warn "$1 Needs a terminal to confirm; nothing was changed."; return 1; }
+  read -r -p "$1 [y/N] " answer
+  [[ "$answer" == [yY]* ]]
+}
+
+# --- Project discovery --------------------------------------------------------
+
+config_in() {
+  local name
+  for name in config.jsonc config.json config.toml; do
+    [[ -f "$1/supabase/$name" ]] && { printf '%s\n' "$1/supabase/$name"; return 0; }
+  done
+  return 1
+}
+
+# Nearest parent with a supabase/ config, like the CLI does.
+find_root() {
+  local dir
+  dir="$(cd "${1:-.}" 2>/dev/null && pwd)" || return 1
+  while :; do
+    config_in "$dir" >/dev/null && { printf '%s\n' "$dir"; return 0; }
+    [[ "$dir" == / ]] && return 1
+    dir="$(dirname "$dir")"
+  done
+}
+
+enter_project() {
+  local root
+  root="$(find_root)" || die "no Supabase project here. cd into one, or run 'supabase init' first."
+  cd "$root" || exit 1
+}
+
+# The id the CLI uses in container and volume names.
+project_id() {
+  local id="${SUPABASE_PROJECT_ID:-}" config
+  if [[ -z "$id" ]]; then
+    config="$(config_in "$PWD")" || return 1
+    id="$(sed -nE 's/^[[:space:]]*"?project_id"?[[:space:]]*[:=][[:space:]]*"([^"]*)".*/\1/p' "$config" | head -n 1)"
+  fi
+  [[ "$id" == env\(* ]] && die "project_id is $id; set SUPABASE_PROJECT_ID to its value first."
+  [[ -n "$id" ]] || id="$(basename "$PWD")"
+  id="$(printf '%s' "$id" | sed -E 's/[^a-zA-Z0-9_.-]+/_/g; s/^[_.-]+//')"
+  printf '%s\n' "${id:0:40}"
+}
+
+project_running() { [[ -n "$(docker ps -q --filter "label=$PROJECT_LABEL=$1")" ]]; }
+project_volumes() { docker volume ls -q --filter "label=$PROJECT_LABEL=$1"; }
+
+need_docker() {
+  docker version >/dev/null 2>&1 || die "cannot reach Docker. Is the daemon running?"
+}
+
+# --- Everyday commands --------------------------------------------------------
+
+cmd_start()  { enter_project; run supabase start; }
+cmd_stop()   { enter_project; run supabase stop; }
+cmd_status() { enter_project; run supabase status; }
+cmd_up()     { enter_project; run supabase migration up; }
+cmd_list()   { enter_project; run supabase migration list; }
+cmd_test()   { enter_project; run supabase test db "$@"; }
+
+cmd_new() {
+  [[ $# -eq 1 ]] || die "usage: sb new <migration_name>"
+  enter_project
+  # Without a terminal the CLI waits for SQL on stdin.
+  if [[ -t 0 ]]; then run supabase migration new "$1"; else run supabase migration new "$1" </dev/null; fi
+}
+
+cmd_diff() {
+  enter_project
+  if [[ $# -gt 0 ]]; then run supabase db diff -f "$1"; else run supabase db diff; fi
+}
+
+cmd_types() {
+  local out="${1:-database.types.ts}" tmp
+  enter_project
+  tmp="$(mktemp)" || return 1
+  # Write via a temp file so a failure cannot blank out existing types.
+  if run supabase gen types >"$tmp" && [[ -s "$tmp" ]]; then
+    mkdir -p "$(dirname "$out")" && cat "$tmp" >"$out" && say "Wrote $PWD/$out"
+  else
+    warn "Type generation failed; $out was not changed."
+    rm -f "$tmp"
+    return 1
+  fi
+  rm -f "$tmp"
+}
+
+cmd_reset() {
+  enter_project
+  say "This deletes all LOCAL data in $(project_id), then replays migrations and seed.sql."
+  confirm "Reset the local database?" || return 1
+  if confirm "Take a backup first?"; then
+    cmd_backup "before-reset-$(date +%Y%m%d-%H%M%S)" || die "backup failed; nothing was reset."
+  fi
+  run supabase db reset
+}
+
+# --- Moving between projects --------------------------------------------------
+
+cmd_projects() {
+  local id state ids
+  need_docker
+  ids="$(docker volume ls --filter "label=$PROJECT_LABEL" --format "{{.Label \"$PROJECT_LABEL\"}}" | sort -u)"
+  [[ -n "$ids" ]] || { say "No local Supabase projects yet."; return 0; }
+  while read -r id; do
+    state="stopped"; project_running "$id" && state="RUNNING"
+    printf '%-8s %s\n' "$state" "$id"
+  done <<<"$ids"
+}
+
+# Data stays in each project's own volumes, so switching is stop + start.
+cmd_switch() {
+  local target
+  [[ $# -eq 1 ]] || die "usage: sb switch <project-folder>"
+  target="$(find_root "$1")" || die "no Supabase project in '$1'."
+  run supabase stop --all || die "could not stop the running project; not switching."
+  run supabase --workdir "$target" start || return 1
+  say "Now running: $target"
+  [[ "$PWD" == "$target"* ]] || say "Go there with:  cd $target"
+}
+
+# --- Backup and restore -------------------------------------------------------
+# Copies the project's Docker volumes: schema, rows, auth users and Storage
+# files. Same-machine safety copies, not a replacement for migrations.
+
+BACKUP_DIR="supabase/.sb-backups"
+
+valid_backup_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+
+helper() { docker run --rm -i --network none --entrypoint "$1" "${@:2}"; }
+
+need_helper_image() {
+  docker image inspect "$SB_HELPER_IMAGE" >/dev/null 2>&1 && return 0
+  run docker pull "$SB_HELPER_IMAGE" || { warn "Could not get $SB_HELPER_IMAGE."; return 1; }
+}
+
+save_volumes() { # id dest
+  local id="$1" dest="$2" volume volumes
+  volumes="$(project_volumes "$id")"
+  [[ -n "$volumes" ]] || { warn "No local data found for '$id'. Has it been started?"; return 1; }
+  while read -r volume <&3; do
+    say "  saving $volume"
+    helper tar -v "$volume:/v:ro" "$SB_HELPER_IMAGE" \
+      --xattrs --xattrs-include='user.*' --numeric-owner -C /v -cf - . </dev/null \
+      | gzip -1 >"$dest/$volume.tar.gz" || return 1
+  done 3<<<"$volumes"
+  printf 'project=%s\ncli=%s\n' "$id" "$(supabase --version 2>/dev/null | tail -n 1)" >"$dest/info"
+}
+
+cmd_backup() {
+  local name="${1:-$(date +%Y%m%d-%H%M%S)}" id dest partial was_running=0 rc=0
+  valid_backup_name "$name" || { warn "Backup names may use letters, numbers, dot, dash and underscore."; return 1; }
+  enter_project; need_docker
+  id="$(project_id)"
+  dest="$BACKUP_DIR/$name"
+  partial="$BACKUP_DIR/.partial-$name"
+  [[ -e "$dest" ]] && { warn "Backup '$name' already exists."; return 1; }
+  need_helper_image || return 1
+
+  rm -rf "$partial"
+  mkdir -p "$partial" || return 1
+  printf '*\n' >"$BACKUP_DIR/.gitignore"   # backups hold real data: never commit
+
+  # Postgres must be stopped for its files to be consistent.
+  if project_running "$id"; then
+    was_running=1
+    run supabase stop || { rm -rf "$partial"; return 1; }
+  fi
+  if save_volumes "$id" "$partial" && mv "$partial" "$dest"; then
+    say "Saved $PWD/$dest ($(du -sh "$dest" | cut -f1))"
+  else
+    rm -rf "$partial"; rc=1
+    warn "Backup failed. Your local data was not changed."
+  fi
+  if ((was_running)); then run supabase start || rc=1; fi
+  return "$rc"
+}
+
+cmd_backups() {
+  enter_project
+  local dir found=0
+  for dir in "$BACKUP_DIR"/*/; do
+    [[ -f "$dir/info" ]] || continue
+    found=1
+    printf '%-36s %6s  CLI %s\n' "$(basename "$dir")" "$(du -sh "$dir" | cut -f1)" \
+      "$(sed -n 's/^cli=//p' "$dir/info")"
+  done
+  ((found)) || say "No backups yet. Make one with: sb backup"
+}
+
+load_volumes() { # id src
+  local id="$1" src="$2" file volume
+  for file in "$src"/*.tar.gz; do
+    volume="$(basename "$file" .tar.gz)"
+    say "  restoring $volume"
+    docker volume inspect "$volume" >/dev/null 2>&1 \
+      || docker volume create --label "$PROJECT_LABEL=$id" "$volume" >/dev/null || return 1
+    helper find -v "$volume:/v" "$SB_HELPER_IMAGE" /v -mindepth 1 -delete </dev/null || return 1
+    gzip -dc "$file" | helper tar -v "$volume:/v" "$SB_HELPER_IMAGE" \
+      --xattrs --xattrs-include='user.*' --numeric-owner -C /v -xpf - || return 1
+  done
+}
+
+cmd_restore() {
+  local name="${1:-}" id src file saved_cli now_cli safety
+  [[ -n "$name" ]] || { cmd_backups; die "usage: sb restore <backup-name>"; }
+  valid_backup_name "$name" || die "'$name' is not a backup name."
+  enter_project; need_docker
+  id="$(project_id)"
+  src="$BACKUP_DIR/$name"
+  [[ -f "$src/info" ]] || die "no backup called '$name'. See: sb backups"
+  [[ "$(sed -n 's/^project=//p' "$src/info")" == "$id" ]] || die "that backup belongs to a different project."
+  need_helper_image || return 1
+
+  # Prove the whole backup is readable before touching current data.
+  for file in "$src"/*.tar.gz; do
+    gzip -dc "$file" 2>/dev/null | tar -tf - >/dev/null 2>&1 || die "backup file $file is damaged; nothing was changed."
+  done
+
+  saved_cli="$(sed -n 's/^cli=//p' "$src/info")"
+  now_cli="$(supabase --version 2>/dev/null | tail -n 1)"
+  [[ "$saved_cli" == "$now_cli" ]] || warn "Note: made with CLI $saved_cli, you have $now_cli. A different Postgres version may refuse to start on it."
+
+  say "This replaces ALL current local data in '$id' with backup '$name'."
+  confirm "Restore it?" || return 1
+
+  if [[ -n "$(project_volumes "$id")" ]]; then
+    safety="before-restore-$(date +%Y%m%d-%H%M%S)"
+    if project_running "$id"; then run supabase stop || return 1; fi
+    say "Saving current data first, as '$safety'."
+    cmd_backup "$safety" || die "could not save current data; nothing was restored."
+  fi
+  load_volumes "$id" "$src" || die "restore stopped part-way. Recover with: sb restore ${safety:-$name}"
+  run supabase start || die "restored, but Supabase did not start. Undo with: sb restore ${safety:-$name}"
+  say "Restored '$name'.${safety:+ Undo with: sb restore $safety}"
+}
+
+# --- Help ---------------------------------------------------------------------
+
+cmd_help() {
+  cat <<'EOF'
+sb — local Supabase helper. Run `sb` on its own for a menu.
+
+Every day
+  sb start              supabase start
+  sb stop               supabase stop               (keeps your data)
+  sb status             supabase status             (URLs and keys)
+
+Changing the schema
+  sb new <name>         supabase migration new <name>
+  sb up                 supabase migration up       (apply new migrations)
+  sb list               supabase migration list
+  sb diff [name]        supabase db diff [-f name]  (save Studio edits as a migration)
+  sb types [file]       supabase gen types > file   (default database.types.ts)
+  sb test [path]        supabase test db
+  sb reset              supabase db reset           (wipes local data; asks first)
+
+Projects and data
+  sb projects           list local projects and which one is running
+  sb switch <folder>    supabase stop --all, then start that project
+  sb backup [name]      copy all local data, including auth users and files
+  sb backups            list this project's backups
+  sb restore <name>     put a backup back (saves current data first)
+
+  sb v3                 what changed from CLI v2
+
+sb only works on your local stack. Hosted projects: see `sb v3`.
+EOF
+}
+
+cmd_v3() {
+  cat <<'EOF'
+Supabase CLI v3, if your fingers still know v2
+
+The big one: commands are LOCAL unless you add --remote.
+
+  v2                                     v3
+  supabase db push                       supabase db push --remote
+  supabase db dump --linked -f x.sql     supabase db dump -f x.sql --remote
+  supabase gen types typescript --local  supabase gen types
+  ... --project-ref <ref>                ... --remote=<ref>
+  ... --db-url <url>                     ... --remote=<url>
+  supabase db remote commit              supabase db pull --remote
+  supabase db remote changes             supabase db diff --remote
+
+- --linked, --local, --project-ref and --db-url still work, until v4.
+- Changing a hosted project now asks first; scripts and CI need --yes.
+- config: [inbucket] must be renamed to [local_smtp], or nothing starts.
+- New projects get supabase/config.jsonc; an existing config.toml still works.
+
+Guide: https://supabase.com/docs/guides/local-development/cli/migrating-to-v3
+EOF
+}
+
+# --- Menu ---------------------------------------------------------------------
+
+menu() {
+  local root choice arg
+  [[ -t 0 ]] || { cmd_help; return 0; }
+  while :; do
+    if root="$(find_root)"; then root="$(basename "$root")"; else root="(not in a Supabase project)"; fi
+    cat <<EOF
+
+Supabase: $root
+
+  1) Start              6) Save Studio edits     10) Back up data
+  2) Stop                  as a migration        11) Restore a backup
+  3) Status, URLs       7) List migrations       12) List projects
+  4) New migration      8) Generate types        13) Switch project
+  5) Apply migrations   9) Reset database        14) v2 to v3 notes
+  q) Quit
+EOF
+    read -r -p "> " choice || return 0
+    # Subshells, so a failed command returns to the menu.
+    case "$choice" in
+      1) (cmd_start) ;;
+      2) (cmd_stop) ;;
+      3) (cmd_status) ;;
+      4) read -r -p "Migration name: " arg; [[ -n "$arg" ]] && (cmd_new "$arg") ;;
+      5) (cmd_up) ;;
+      6) read -r -p "Migration name (blank to only preview): " arg; (cmd_diff ${arg:+"$arg"}) ;;
+      7) (cmd_list) ;;
+      8) read -r -p "File [database.types.ts]: " arg; (cmd_types ${arg:+"$arg"}) ;;
+      9) (cmd_reset) ;;
+      10) read -r -p "Backup name (blank for date and time): " arg; (cmd_backup ${arg:+"$arg"}) ;;
+      11) (cmd_backups); read -r -p "Restore which: " arg; [[ -n "$arg" ]] && (cmd_restore "$arg") ;;
+      12) (cmd_projects) ;;
+      13) read -r -p "Project folder: " arg; [[ -n "$arg" ]] && (cmd_switch "$arg") ;;
+      14) cmd_v3 ;;
+      q|Q) return 0 ;;
+      *) say "Pick a number, or q to quit." ;;
+    esac
+  done
+}
+
+main() {
+  local command="${1:-menu}"
+  [[ $# -gt 0 ]] && shift
+  case "$command" in
+    menu) menu ;;
+    help|-h|--help) cmd_help ;;
+    start|stop|status|new|up|list|diff|types|test|reset|projects|switch|backup|backups|restore|v3)
+      "cmd_$command" "$@" ;;
+    *) die "unknown command '$command'. Try: sb help" ;;
+  esac
+}
+
+main "$@"

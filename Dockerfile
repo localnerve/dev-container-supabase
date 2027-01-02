@@ -9,6 +9,7 @@
 #   - Chromium + Playwright system dependencies (all three engines)
 #   - Xvfb + x11vnc for headful browser debugging via VNC
 #   - Git Credential Manager with an in-memory credential cache
+#   - GitHub Copilot CLI (standalone binary)
 #   - Docker CLI, paired with a `docker:dind` sidecar (see docker-compose.yml) so
 #     the Supabase CLI can launch its local-stack service containers. DinD is
 #     used — not DooD — because `supabase start` reaches its services at
@@ -26,6 +27,7 @@ ARG NODE_MAJOR=24
 ARG BUN_VERSION=1.4.5
 ARG SUPABASE_VERSION=3.4.0
 ARG GCM_VERSION=3.1.0
+ARG GCP_VERSION=1.0.129
 ARG GCM_CACHE_TIMEOUT=2592000
 ARG CURL_OPTS="-fsSL --retry 5 --retry-delay 2 --retry-all-errors"
 
@@ -39,6 +41,7 @@ FROM mcr.microsoft.com/devcontainers/typescript-node:5-${NODE_MAJOR}-bookworm
 ARG BUN_VERSION
 ARG SUPABASE_VERSION
 ARG GCM_VERSION
+ARG GCP_VERSION
 ARG GCM_CACHE_TIMEOUT
 ARG CURL_OPTS
 ARG USERNAME=node
@@ -148,6 +151,27 @@ RUN if [ -n "${SUPABASE_VERSION}" ]; then \
     && supabase --version
 
 # =============================================================================
+# GCP — GitHub Copilot CLI (standalone binary, same install as dev-container).
+# Downloaded under its release filename because sha256sum -c verifies by name.
+# Sign in once with `copilot` then /login; state persists in the copilot-state
+# volume (see compose).
+# =============================================================================
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) GCP_ARCH="x64" ;; \
+        arm64) GCP_ARCH="arm64" ;; \
+        *) echo "Unsupported arch: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+    && GCP_URL="https://github.com/github/copilot-cli/releases/download/v${GCP_VERSION}" \
+    && GCP_FILE="copilot-linux-${GCP_ARCH}.tar.gz" \
+    && curl ${CURL_OPTS} "${GCP_URL}/${GCP_FILE}" -o "/tmp/${GCP_FILE}" \
+    && curl ${CURL_OPTS} "${GCP_URL}/SHA256SUMS.txt" -o /tmp/SHA256SUMS.txt \
+    && (cd /tmp && grep " ${GCP_FILE}\$" SHA256SUMS.txt | sha256sum -c -) \
+    && tar -xzf "/tmp/${GCP_FILE}" -C /usr/local/bin copilot \
+    && chmod 0755 /usr/local/bin/copilot \
+    && rm "/tmp/${GCP_FILE}" /tmp/SHA256SUMS.txt \
+    && copilot --version
+
+# =============================================================================
 # DinD readiness — point the client at the `docker:dind` sidecar.
 #
 # The daemon runs in a sibling service that shares this container's network
@@ -157,17 +181,20 @@ RUN if [ -n "${SUPABASE_VERSION}" ]; then \
 # =============================================================================
 ENV DOCKER_HOST=tcp://127.0.0.1:2375
 
-# Pre-create the Playwright cache dir with correct ownership so a named volume
-# mounted here (see compose) comes up owned by node, not root.
-RUN mkdir -p ${USER_HOME}/.cache/ms-playwright \
-    && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.cache
+# Pre-create the Playwright cache and Copilot state dirs with correct ownership
+# so named volumes mounted here (see compose) come up owned by node, not root.
+RUN mkdir -p ${USER_HOME}/.cache/ms-playwright ${USER_HOME}/.copilot \
+    && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.cache ${USER_HOME}/.copilot
+
+# sb — Supabase command menu (run `sb`).
+COPY --chmod=0755 scripts/sb /usr/local/bin/sb
 
 # =============================================================================
 # Bun — installed for the node user (installs under ${USER_HOME}/.bun).
 # =============================================================================
 USER ${USERNAME}
 WORKDIR ${USER_HOME}
-RUN curl ${CURL_OPTS} "https://bun.sh/install?v=${BUN_VERSION}" | bash \
+RUN curl ${CURL_OPTS} https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
     && bun --version
 
 # =============================================================================

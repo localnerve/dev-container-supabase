@@ -3,6 +3,7 @@
 #
 # Sourced from ~/.bashrc in new terminals (see Dockerfile). Provides:
 #   xvfb-start / xvfb-stop  — on-demand headful browser debugging over VNC
+#   (the Supabase menu is a separate command: scripts/sb)
 #   git-check               — verify git can reach the origin remote
 #   git-check-remote        — local vs upstream tracking state for this repo
 #
@@ -109,7 +110,12 @@ xvfb-start() {
     return 1
   fi
 
-  x11vnc -display "$display" -forever -shared -nopw -localhost -quiet >"$vnc_log" 2>&1 &
+  # Loopback only, which is what VS Code port forwarding needs. Compose-published
+  # ports arrive on eth0 instead, so docker-compose.yml opts out (and limits
+  # exposure by publishing the port on the host's 127.0.0.1).
+  local -a vnc_access=(-localhost)
+  [[ "${SUPABASE_DEV_VNC_ALL_INTERFACES:-}" == true ]] && vnc_access=()
+  x11vnc -display "$display" -forever -shared -nopw "${vnc_access[@]}" -quiet >"$vnc_log" 2>&1 &
   pid=$!
   printf '%s\n' "$pid" >"$vnc_pid_file"
   sleep 0.2
@@ -119,7 +125,7 @@ xvfb-start() {
     echo "x11vnc failed to start on localhost:5900." >&2
     return 1
   fi
-  echo "x11vnc started on localhost:5900. Use the forwarded port to view the desktop."
+  echo "x11vnc started. Connect a VNC client on the host to localhost:5900."
 }
 
 xvfb-stop() {

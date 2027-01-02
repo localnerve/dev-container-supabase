@@ -10,6 +10,17 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 
 ## Release Notes
 
+### v1.4.0
+
+* Local databases and Supabase images now persist across `docker compose down` in a named `dind-data` volume.
+* Added `sb`, a menu and shortcuts for local Supabase work, including project switching and backup/restore.
+* Added a per-project `.devcontainer` to the starter in `examples/basic-app`.
+* Fixed the Bun version pin, which was ignored in favor of the latest release.
+* Added GitHub Copilot CLI@1.0.129, with login state in a `copilot-state` volume.
+* Fixed VNC being unreachable from the host; port 5900 is now published on the host's loopback only.
+
+> **Upgrading from 1.3.0:** the new volume starts empty. Back up any local database you want to keep *before* the first `docker compose up` on 1.4.0.
+
 ### v1.3.0
 
 * Added GCM@3.1.0 with 30 day inmem cache.
@@ -21,6 +32,7 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 | Node | 24 (via the Dev Containers base image) |
 | Bun | 1.4.5 |
 | Git Credential Manager | 3.1.0 |
+| GitHub Copilot CLI | 1.0.129 |
 | Supabase CLI | 3.4.0 (default; pin or set empty for "latest" via `SUPABASE_VERSION`) |
 | Docker CLI | bookworm stable (client only; daemon is the `dind` sidecar) |
 | DinD daemon | 29.10.1 (pin via `DIND_VERSION`; matches a typical host Docker client) |
@@ -31,12 +43,15 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 
 * Node.js 24 (Dev Containers `typescript-node` base image) + Bun
 * Supabase CLI for `supabase start` / local stack orchestration
+* `sb` — menu over the Supabase CLI for local work ([see below](#the-sb-menu))
 * Docker-in-Docker (`docker:dind` sidecar sharing this container's network namespace) so the Supabase CLI launches its service containers *and* reaches them at `127.0.0.1:5432x`
 * Playwright system dependencies (all three engines — Chromium, Firefox, WebKit)
 * Xvfb + x11vnc for headful browser debugging, with on-demand start/stop helpers:
-    * `xvfb-start` — start Xvfb and a localhost-only VNC server (attach via the forwarded port 5900)
+    * `xvfb-start` — start Xvfb and a VNC server (attach from the host at `localhost:5900`; not reachable from other machines)
     * `xvfb-stop` — stop both
 * Named volume for a shared Playwright browser-binary cache across rebuilds
+* Named volume for the inner Docker daemon, so local databases and Supabase images survive `docker compose down` (`down -v` deletes them)
+* GitHub Copilot CLI (run `copilot`, then `/login` once)
 * Git Credential Manager for HTTPS Git authentication, with a 30-day in-memory cache
 * Portable shell helpers: `git-check`, `git-check-remote`
 * Custom seccomp profile so Chromium's zygote sandbox runs under Docker's default profile
@@ -88,7 +103,7 @@ supabase migration up
 supabase status --output env   # prints API URL, publishable key, service-role key
 ```
 
-> `supabase status` (and most Supabase CLI commands) must run **inside a linked project directory** — one with a `.env` created by `supabase init` — *after* `supabase start`. Run it elsewhere and you'll get `Not linked.` plus a "failed to inspect container health" error; that means "no local stack is running here", not a broken installation.
+> `supabase status` (and most Supabase CLI commands) must run **inside a linked project directory** — one with a `supabase/` folder created by `supabase init` — *after* `supabase start`. Run it elsewhere and you'll get `Not linked.` plus a "failed to inspect container health" error; that means "no local stack is running here", not a broken installation.
 
 `supabase start` publishes its local-stack ports into the shared netns, and the `dind` service forwards them out onto your Mac. From a terminal on the host they are reachable at:
 
@@ -100,6 +115,26 @@ supabase status --output env   # prints API URL, publishable key, service-role k
 | 54324 | MailPit (local SMTP/webmail for dev email) |
 
 > Exact port roles shift between Supabase CLI versions — check `supabase status --output env` for the authoritative mapping.
+
+### The sb menu
+
+Run `sb` in a project for a menu, or `sb help` for the direct commands. It prints each real `supabase` command as it runs it, and only ever acts on the local stack.
+
+| Command | What it does |
+| --- | --- |
+| `sb start` / `stop` / `status` | Run the local stack; stopping keeps your data |
+| `sb new` / `up` / `diff` / `types` / `reset` | Everyday schema work |
+| `sb switch <folder>` | Stop the running project and start another; each keeps its own data |
+| `sb backup` / `backups` / `restore` | Full copies of a project's local data, including auth users and Storage files |
+| `sb v3` | What changed from CLI v2 |
+
+Backups are kept in the project's `supabase/.sb-backups/`, which Git ignores. They are safety copies for the same CLI version, not a replacement for migrations and `seed.sql`.
+
+### Per-project devcontainers
+
+[examples/basic-app/.devcontainer](examples/basic-app/.devcontainer) is a self-contained VS Code devcontainer with the same tool versions, `sb` and helpers. To test a change, open `examples/basic-app` in VS Code and choose "Reopen in Container"; stop this workstation first, because both use ports 54321–54324. To use it, copy the folder into a project.
+
+After editing `scripts/sb` or `scripts/bash-functions.sh`, run `./scripts/sync-example.sh`, then `bash tests/sb.sh && bash tests/git-helpers.sh`. Version pins live in both `.env.example`/`docker-compose.yml`/`Dockerfile` and the starter's `devcontainer.json`.
 
 To view a headed browser live, run `xvfb-start` in the container and connect a VNC client to `localhost:5900`. Always run `xvfb-stop` when finished.
 

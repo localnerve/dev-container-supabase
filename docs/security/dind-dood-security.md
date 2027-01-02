@@ -29,7 +29,7 @@ This is precisely why a typical project's devcontainer uses the `ghcr.io/devcont
 
 None of these block the stack from working; they're the price of getting loopback reach right.
 
-1. **Image re-pull / storage.** The `dind` daemon has its own image store, so Supabase's images are pulled into it rather than shared with the host cache. First run pulls ~12 images; a clean rebuild re-pulls them (the store is lost when the sidecar is recreated). A named volume backed by `${PROJECTS_PATH}`-adjacent storage can persist it if you want to avoid that.
+1. **Image re-pull / storage.** The `dind` daemon has its own image store, so Supabase's images are pulled into it rather than shared with the host cache. First run pulls ~12 images. The store (images and local databases) lives in the named `dind-data` volume, so it survives recreating the sidecar; only `docker compose down -v` discards it.
 2. **`privileged: true`.** The daemon needs `privileged` for iptables and mounts, a broader grant than a socket mount — but scoped to the Docker Desktop VM, not your Mac (see [security.md](security.md)).
 3. **An extra service + a health gate.** `supabase-dev` waits for `dind` to be healthy before starting. That's one more container and a few seconds of startup, and it means you can't run `supabase start` until the daemon is up — which is fine because it must be.
 4. **Nested namespaces.** The topology is `macOS → Docker Desktop VM → dind daemon → Supabase containers`, plus `supabase-dev` sharing that netns. Slightly deeper than DooD's flatter sibling layout, but transparent in practice: you run `supabase start` the same way you would on a bare machine.
