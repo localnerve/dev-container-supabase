@@ -10,6 +10,11 @@ The workstation is purpose-built for running a **local Supabase stack**: it ship
 
 ## Release Notes
 
+### v1.5.0
+
+* Added `scripts/template`, which installs the per-project devcontainer (`new`), shows what an update would change (`diff`), and updates a project while keeping its own settings (`update`).
+* Added [Lab and Template](docs/lab-and-template.md), covering the two roles of this repo with maintenance workflows.
+
 ### v1.4.0
 
 * Local databases and Supabase images now persist across `docker compose down` in a named `dind-data` volume.
@@ -132,9 +137,9 @@ Backups are kept in the project's `supabase/.sb-backups/`, which Git ignores. Th
 
 ### Per-project devcontainers
 
-[examples/basic-app/.devcontainer](examples/basic-app/.devcontainer) is a self-contained VS Code devcontainer with the same tool versions, `sb` and helpers. To test a change, open `examples/basic-app` in VS Code and choose "Reopen in Container"; stop this workstation first, because both use ports 54321–54324. To use it, copy the folder into a project.
+[examples/basic-app/.devcontainer](examples/basic-app/.devcontainer) is a self-contained VS Code devcontainer with the same tool versions, `sb` and helpers. To test a change, open `examples/basic-app` in VS Code and choose "Reopen in Container"; stop this workstation first, because both use ports 54321–54324. To add it to a project, run `./scripts/template new <project>` on the host; to update one later, `./scripts/template update <project>`. See [Lab and Template](docs/lab-and-template.md).
 
-After editing `scripts/sb` or `scripts/bash-functions.sh`, run `./scripts/sync-example.sh`, then `bash tests/sb.sh && bash tests/git-helpers.sh`. Version pins live in both `.env.example`/`docker-compose.yml`/`Dockerfile` and the starter's `devcontainer.json`.
+After editing `scripts/sb` or `scripts/bash-functions.sh`, run `./scripts/sync-example.sh`, then `bash tests/sb.sh && bash tests/git-helpers.sh`. After editing `scripts/template`, run `bash tests/template.sh` on the host. Version pins live in both `.env.example`/`docker-compose.yml`/`Dockerfile` and the starter's `devcontainer.json`.
 
 To view a headed browser live, run `xvfb-start` in the container and connect a VNC client to `localhost:5900`. Always run `xvfb-stop` when finished.
 
@@ -149,6 +154,7 @@ curl -fsSL https://raw.githubusercontent.com/moby/profiles/refs/heads/main/secco
 
 ## Documentation
 
+* [Lab and Template](docs/lab-and-template.md) — the two roles of this repo, with step-by-step workflows for changing `sb`, upgrading Supabase, Docker, Node or Bun, and updating projects.
 * [New Project Guide](docs/new-project-guide.md) — take a new external Supabase project from scaffold to running local stack in this workstation, with a minimal Bun/TypeScript starter in [examples/basic-app](examples/basic-app).
 * [Architecture](docs/architecture.md) — the compose stack and shared-netns topology.
 

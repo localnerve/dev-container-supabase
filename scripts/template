@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# =============================================================================
+# template — install and update the per-project devcontainer.
+#
+#   scripts/template new <project>       add .devcontainer to a project
+#   scripts/template diff <project>      what an update would change
+#   scripts/template update <project>    bring a project up to date
+#
+# Run on the host, from any folder. The template is examples/basic-app/.devcontainer
+# as committed in this repo. Each project records the commit it came from in
+# .devcontainer/template-version, which lets `update` tell your changes from the
+# template's. Nothing is ever committed for you.
+#
+# Keep this bash 3.2 compatible: it runs under macOS's /bin/bash.
+# =============================================================================
+set -euo pipefail
+
+LAB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATE="examples/basic-app/.devcontainer"
+STAMP="template-version"
+MERGED="devcontainer.json"   # shared with the project: merged, never replaced
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'template: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+  cat <<'EOF'
+Usage:
+  template new <project>                   add .devcontainer to a project
+  template diff <project>                  show what an update would change
+  template update <project>                update a project's .devcontainer
+  template update --from <tag> <project>   for a project copied in by hand, say
+                                           which lab version it came from
+
+  --force   with update: replace sb, Dockerfile or bash-functions.sh even if
+            the project has changed them
+EOF
+}
+
+lab_git() { git -C "$LAB" "$@"; }
+
+# Files the template owns outright, at a given commit.
+owned_files() {
+  lab_git ls-tree -r --name-only "$1:$TEMPLATE" | grep -vxF "$MERGED"
+}
+
+# A template file's content, at a given commit.
+template_file() { lab_git show "$1:$TEMPLATE/$2"; }
+
+require_committed_template() {
+  [[ -z "$(lab_git status --porcelain -- "$TEMPLATE")" ]] \
+    || die "the template has uncommitted changes. Test and commit them in $LAB first."
+}
+
+resolve_project() {
+  [[ -d "$1" ]] || die "no such folder: $1"
+  PROJECT="$(cd "$1" && pwd)"
+  DEVC="$PROJECT/.devcontainer"
+  [[ "$DEVC" != "$LAB/$TEMPLATE" ]] || die "that is the template itself."
+}
+
+# Sets BASE to the commit the project's copy came from.
+find_base() { # from-override
+  local ref="$1"
+  [[ -d "$DEVC" ]] || die "$PROJECT has no .devcontainer. Use: template new"
+  if [[ -z "$ref" ]]; then
+    [[ -f "$DEVC/$STAMP" ]] || die "$PROJECT has no $STAMP file, so its template version is unknown.
+If it was copied from the lab by hand, name the version:  template update --from v1.4.0 <project>
+If its .devcontainer is home-made, see 'Start a project from the template' in docs/lab-and-template.md."
+    ref="$(sed -n 's/^commit=//p' "$DEVC/$STAMP")"
+  fi
+  BASE="$(lab_git rev-parse --verify --quiet "$ref^{commit}")" \
+    || die "the lab has no version '$ref'. Try 'git fetch --tags' in $LAB."
+  lab_git cat-file -e "$BASE:$TEMPLATE/$MERGED" 2>/dev/null \
+    || die "version '$ref' of the lab has no devcontainer template."
+}
+
+write_stamp() {
+  {
+    say "# Written by dev-container-supabase/scripts/template. Do not edit."
+    say "version=$(lab_git describe --tags --always HEAD)"
+    say "commit=$(lab_git rev-parse HEAD)"
+  } >"$DEVC/$STAMP"
+}
+
+# Owned files the project has changed since its version of the template.
+locally_changed() {
+  local file
+  owned_files "$BASE" | while read -r file; do
+    if [[ ! -f "$DEVC/$file" ]] || ! template_file "$BASE" "$file" | cmp -s - "$DEVC/$file"; then
+      say "$file"
+    fi
+  done
+}
+
+# Merge the template's changes since BASE into the project's devcontainer.json.
+# Writes the result to $1; returns 1 if there are conflicts.
+merge_config() {
+  local out="$1" rc=0
+  template_file "$BASE" "$MERGED" >"$WORK/base"
+  template_file HEAD "$MERGED" >"$WORK/new"
+  git merge-file -p -L "this project" -L "old template" -L "new template" \
+    "$DEVC/$MERGED" "$WORK/base" "$WORK/new" >"$out" || rc=$?
+  # merge-file returns the number of conflicts, or 128 and up for an error.
+  ((rc < 128)) || die "could not merge $MERGED."
+  ((rc == 0))
+}
+
+cmd_new() {
+  local file
+  resolve_project "$1"
+  require_committed_template
+  [[ ! -e "$DEVC" ]] || die "$PROJECT already has a .devcontainer. Use 'template update', or move it aside first."
+  mkdir "$DEVC"
+  { owned_files HEAD; say "$MERGED"; } | while read -r file; do
+    cp -p "$LAB/$TEMPLATE/$file" "$DEVC/$file"
+  done
+  write_stamp
+
+  # Written on each start from your host Git identity; not for the repo.
+  if ! grep -qxF ".devcontainer/.gitidentity" "$PROJECT/.gitignore" 2>/dev/null; then
+    printf '\n# Git identity copied from the host by .devcontainer\n.devcontainer/.gitidentity\n' >>"$PROJECT/.gitignore"
+  fi
+  say "Added .devcontainer ($(sed -n 's/^version=//p' "$DEVC/$STAMP")) to $PROJECT"
+  say "Next: review and commit it, then 'Reopen in Container' in VS Code."
+}
+
+cmd_diff() { # project from
+  local file changed differs=0
+  resolve_project "$1"
+  require_committed_template
+  find_base "$2"
+  say "Project: $(lab_git describe --tags --always "$BASE")   Lab: $(lab_git describe --tags --always HEAD)"
+
+  changed="$(locally_changed)"
+  [[ -z "$changed" ]] || say "Changed in this project since then: $(printf '%s' "$changed" | tr '\n' ' ')"
+
+  while read -r file; do
+    template_file HEAD "$file" >"$WORK/file"
+    [[ -f "$DEVC/$file" ]] && cp "$DEVC/$file" "$WORK/mine" || : >"$WORK/mine"
+    diff -u -L "project/$file" -L "template/$file" "$WORK/mine" "$WORK/file" || differs=1
+  done <<<"$(owned_files HEAD)"
+
+  merge_config "$WORK/merged" || say "Both sides changed the same lines of $MERGED; update will ask you to choose."
+  diff -u -L "project/$MERGED" -L "after-update/$MERGED" "$DEVC/$MERGED" "$WORK/merged" || differs=1
+
+  ((differs)) || say "Nothing to update."
+  return "$differs"
+}
+
+cmd_update() { # project from force
+  local file changed conflicts=0
+  resolve_project "$1"
+  require_committed_template
+  find_base "$2"
+
+  # Git is the undo, so insist on a clean starting point.
+  git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1 || die "$PROJECT is not a Git repository, so an update could not be undone."
+  [[ -z "$(git -C "$PROJECT" status --porcelain -- .devcontainer)" ]] \
+    || die "$PROJECT has uncommitted changes in .devcontainer. Commit them first."
+
+  changed="$(locally_changed)"
+  if [[ -n "$changed" && "$3" != 1 ]]; then
+    die "this project has its own changes to: $(printf '%s' "$changed" | tr '\n' ' ')
+An update would overwrite them. Bring them back to the lab first, or use --force to drop them."
+  fi
+
+  merge_config "$WORK/merged" || conflicts=1
+  owned_files HEAD | while read -r file; do
+    mkdir -p "$(dirname "$DEVC/$file")"
+    cp -p "$LAB/$TEMPLATE/$file" "$DEVC/$file"
+  done
+  cat "$WORK/merged" >"$DEVC/$MERGED"
+  write_stamp
+
+  if [[ -z "$(git -C "$PROJECT" status --porcelain -- .devcontainer)" ]]; then
+    say "Already up to date."
+    return 0
+  fi
+  git -C "$PROJECT" --no-pager diff --stat -- .devcontainer
+  say "Updated to $(sed -n 's/^version=//p' "$DEVC/$STAMP"). Nothing is committed."
+  if ((conflicts)); then
+    say "CONFLICT: fix the <<<<<<< sections in .devcontainer/$MERGED before rebuilding."
+    return 1
+  fi
+  say "Next: review with 'git diff', run 'sb backup before-update' in the container, then rebuild it."
+  # A first --from update adds the stamp as a new file, which restore leaves.
+  if git -C "$PROJECT" ls-files --error-unmatch ".devcontainer/$STAMP" >/dev/null 2>&1; then
+    say "To undo: git restore .devcontainer"
+  else
+    say "To undo: git restore .devcontainer && rm .devcontainer/$STAMP"
+  fi
+}
+
+main() {
+  local command="${1:-}" from="" force=0 project=""
+  [[ $# -gt 0 ]] && shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --from) [[ $# -gt 1 ]] || die "--from needs a lab version, such as v1.4.0"; from="$2"; shift ;;
+      --force) force=1 ;;
+      -*) die "unknown option $1" ;;
+      *) [[ -z "$project" ]] || die "one project at a time."; project="$1" ;;
+    esac
+    shift
+  done
+  case "$command" in
+    new|diff|update) [[ -n "$project" ]] || { usage >&2; exit 2; } ;;
+    ""|help|-h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
+  case "$command" in
+    new) cmd_new "$project" ;;
+    diff) cmd_diff "$project" "$from" ;;
+    update) cmd_update "$project" "$from" "$force" ;;
+  esac
+}
+
+main "$@"
